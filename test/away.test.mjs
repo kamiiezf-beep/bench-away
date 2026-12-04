@@ -60,6 +60,7 @@ function harness({ conf = {}, ledger, directory, lastTypes = ["assistant"], sess
     blocked: false,
     failSend: false,
     contexts: 0,
+    list: undefined,
   }
 
   const ctx = {
@@ -70,7 +71,8 @@ function harness({ conf = {}, ledger, directory, lastTypes = ["assistant"], sess
     },
     permission: { list: async () => state.perms },
     session: {
-      get: async () => state.session,
+      get: async (args) => ({ ...state.session, sessionID: args?.sessionID || state.session.sessionID }),
+      list: async () => state.list,
       context: async () => {
         state.contexts++
         return state.types.map((type, index) => ({ id: `m${index}`, type, text: "x" }))
@@ -218,6 +220,27 @@ console.log("=== the stall guard: no answer to continue from ===")
   await sleep(60)
   check("no further attempts", h.logs.filter((l) => l.includes("no assistant reply")).length === 1, JSON.stringify(h.logs))
   check("stuck note fires once", h.logs.filter((l) => l.includes("leaving it alone")).length === 1, JSON.stringify(h.logs))
+  dispose()
+}
+
+console.log("=== sweep after a restart ===")
+{
+  const dayAgo = Date.now() - 24 * 60 * 60 * 1000
+  const h = harness({ ledger: { sessions: { stuck: { sends: 4, stuck: true } }, sends: [] } })
+  h.state.list = [
+    { id: "old", updatedAt: dayAgo },
+    { id: "arch", updatedAt: Date.now() - 5 * 60 * 1000, archived: true },
+    { id: "kid", updatedAt: Date.now() - 5 * 60 * 1000, parentID: "p" },
+    { id: "hot", updatedAt: Date.now() },
+    { id: "stuck", updatedAt: Date.now() - 5 * 60 * 1000 },
+    { id: "fresh", updatedAt: Date.now() - 5 * 60 * 1000 },
+  ]
+  const dispose = await h.away.install()
+  await sleep(80)
+  check("one session considered", h.prompts.length === 1, String(h.prompts.length))
+  check("the fresh one", h.prompts[0]?.sessionID === "fresh", h.prompts[0]?.sessionID)
+  check("a just-touched session is skipped", !h.prompts.some((p) => p.sessionID === "hot"))
+  check("sweep noted", h.logs.some((l) => l.includes("considered 1 idle session")), JSON.stringify(h.logs))
   dispose()
 }
 

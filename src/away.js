@@ -55,6 +55,13 @@ const DEFAULTS = {
   // Rest seconds between a failure and the next attempt, so a provider blip
   // costs a pause rather than a spent send.
   failureBackoffMs: 90_000,
+  // A server restart leaves sessions idle with nobody to wake them. On install,
+  // sessions touched inside this window are considered once.
+  sweepWindowMs: 6 * 60 * 60 * 1000,
+  sweepMax: 20,
+  // A session touched more recently than this is probably mid-turn; continuing
+  // it would race the turn that is already running.
+  sweepMinIdleMs: 2 * 60 * 1000,
 }
 
 const WATCHED = [
@@ -292,12 +299,42 @@ export function createAway(ctx, record, blocked = () => false) {
 
     controller = new AbortController()
     void loop(controller.signal)
+    void sweep()
     note(`installed — ${conf.enabled ? "on" : "off"}, ${conf.maxPerSession}/session, ${conf.maxPerHour}/h`)
     return () => {
       disposed = true
       controller?.abort()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
+    }
+  }
+
+  // The restart gap. Idle events only arrive while the server is listening, so a
+  // session that went quiet before the last restart never gets considered again.
+  // One listing at install closes that hole without replaying old history.
+  async function sweep() {
+    if (!conf.enabled || disposed) return
+    if (typeof ctx.session?.list !== "function") return
+    try {
+      const list = await ctx.session.list({})
+      if (!Array.isArray(list)) return
+      const cutoff = Date.now() - conf.sweepWindowMs
+      let seen = 0
+      for (const item of list) {
+        if (seen >= conf.sweepMax) break
+        const sessionID = item?.id || item?.sessionID
+        if (!sessionID) continue
+        if (item.archived || item.parentID || item.parent) continue
+        const touched = Number(item.updatedAt || item.time?.updated || item.createdAt || 0)
+        if (touched && touched < cutoff) continue
+        if (touched && Date.now() - touched < conf.sweepMinIdleMs) continue
+        if (ledger.sessions?.[sessionID]?.stuck) continue
+        seen += 1
+        consider(sessionID)
+      }
+      if (seen) note(`sweep — considered ${seen} idle session(s) after the restart`)
+    } catch (error) {
+      note(`sweep skipped — ${String(error?.message || error).slice(0, 120)}`)
     }
   }
 

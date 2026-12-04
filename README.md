@@ -14,6 +14,9 @@ makes the rest of the bench autonomous.
 
 - Watches `session.idle` and sends a rotating prompt: mostly `continue`, with
   every eighth one telling the model to start the next unfinished thing.
+- Sweeps once at load. A restart leaves sessions idle with nobody to wake them;
+  anything touched in the last six hours and quiet for two minutes is considered
+  once.
 - Waits out a settle window first (6 s by default) so a fast follow-up message
   cancels the send instead of racing it.
 - Knows when a limit reset is in progress and leaves that session alone until
@@ -54,6 +57,9 @@ alone for good, so a broken model cannot spin forever.
 | `maxPerHour` | `120` | Global send budget per rolling hour. |
 | `stallLimit` | `3` | Consecutive no-answer idles before a session is parked. |
 | `failureBackoffMs` | `90000` | Pause after a failed send or a failed execution. |
+| `sweepWindowMs` | `21600000` | On load, consider sessions touched within six hours. |
+| `sweepMinIdleMs` | `120000` | Skip sessions touched more recently than this — probably mid-turn. |
+| `sweepMax` | `20` | Cap on sessions considered by the startup sweep. |
 | `prompts` | 8 strings | Rotation; six `continue`, one "start the next one", one "pick the most valuable unfinished thing". |
 
 ## Install
